@@ -149,6 +149,15 @@ export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost
     return notes.slice();
   }
 
+  describe(sourcePath: string, key: string): string | undefined {
+    if (this.registry.size === 0) return undefined;
+    return this.registry.fieldDescription(sourcePath, this.frontmatter(sourcePath), key);
+  }
+
+  displayName(file: TFile): string | undefined {
+    return this.registry.displayName(file.path, this.frontmatter(file.path));
+  }
+
   checkLink(link: LinkSpec, value: string, sourcePath: string): string | null {
     const types = link.targetTypes.join(" or ");
     const parsed = parseWikilink(value);

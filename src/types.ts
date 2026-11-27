@@ -8,6 +8,10 @@ export interface TypeDef {
   name: string;
   match?: MatchRule;
   fields: Map<string, FieldSpec>;
+  /** `description` of each schema property, for the tooltip of a property. */
+  descriptions: Map<string, string>;
+  /** `collection.display.name_field`: the field that holds a note's readable name. */
+  nameField?: string;
 }
 
 interface MatchRule {
@@ -35,11 +39,15 @@ export function parseTypeDef(fm: unknown): TypeDef | null {
   if (!isObject(fm) || fm.kind !== "mdbase.type" || typeof fm.name !== "string") return null;
 
   const fields = new Map<string, FieldSpec>();
+  const descriptions = new Map<string, string>();
   const schema = isObject(fm.schema) && isObject(fm.schema.value) ? fm.schema.value : undefined;
   if (schema && isObject(schema.properties)) {
     for (const [key, node] of Object.entries(schema.properties)) {
       const spec = specFromSchema(node);
       if (spec) fields.set(key, spec);
+      if (isObject(node) && typeof node.description === "string" && node.description.trim() !== "") {
+        descriptions.set(key, node.description.trim());
+      }
     }
   }
 
@@ -70,7 +78,9 @@ export function parseTypeDef(fm: unknown): TypeDef | null {
       hasExpr: fm.match.expr !== undefined,
     };
   }
-  return { name: fm.name.toLowerCase(), match, fields };
+  const display = isObject(fm.collection) && isObject(fm.collection.display) ? fm.collection.display : {};
+  const nameField = typeof display.name_field === "string" ? display.name_field : undefined;
+  return { name: fm.name.toLowerCase(), match, fields, descriptions, nameField };
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -230,6 +240,25 @@ export class TypeRegistry {
     for (const type of this.typesOf(path, fm)) {
       const spec = type.fields.get(key);
       if (spec) return spec;
+    }
+    return undefined;
+  }
+
+  /** The description of one property of one note, from the first matched type that has one. */
+  fieldDescription(path: string, fm: Frontmatter | undefined, key: string): string | undefined {
+    for (const type of this.typesOf(path, fm)) {
+      const description = type.descriptions.get(key);
+      if (description) return description;
+    }
+    return undefined;
+  }
+
+  /** The readable name of a note: the value of its type's `name_field`, when it has one. */
+  displayName(path: string, fm: Frontmatter | undefined): string | undefined {
+    for (const type of this.typesOf(path, fm)) {
+      const value = type.nameField ? fm?.[type.nameField] : undefined;
+      if (typeof value === "number") return String(value);
+      if (typeof value === "string" && value.trim() !== "") return value.trim();
     }
     return undefined;
   }

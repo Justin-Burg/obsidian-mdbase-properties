@@ -75,3 +75,12 @@ test("range descriptions", () => {
   assert.equal(describeNumeric({ integer: false, max: 5 }), "at most 5");
   assert.equal(describeNumeric({ integer: true }), "whole number");
 });
+
+test("describeSpec says what a field accepts", async () => {
+  const { describeSpec } = await import("./schema.ts");
+  assert.equal(describeSpec({ enumValues: ["open", "done"] }), "One of: open, done");
+  assert.equal(describeSpec({ numeric: { integer: true, min: 0 } }), "Number: at least 0, whole number");
+  assert.equal(describeSpec({ link: { targetTypes: ["person"], mustExist: true } }), "Link to a person note");
+  assert.equal(describeSpec({ items: { link: { targetTypes: ["product"], mustExist: true } } }), "Each item: link to a product note");
+  assert.equal(describeSpec({}), undefined);
+});

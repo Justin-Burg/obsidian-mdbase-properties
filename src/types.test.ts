@@ -86,3 +86,20 @@ test("excluded paths have no type", () => {
   assert.equal(registry.typesOf("5 Core/Templates extra/Person.md", { type: "Person" }).length, 1);
   assert.equal(registry.typesOf("Team/Bob.md", { type: "Person" }).length, 1);
 });
+
+test("descriptions and display names come from the type", () => {
+  const pr = parseTypeDef({
+    kind: "mdbase.type",
+    name: "pr",
+    match: { where: { type: "PR" } },
+    schema: { value: { properties: { repo: { type: "string", description: " the repository " }, title: { type: "string" } } } },
+    collection: { display: { name_field: "title" } },
+  })!;
+  const reg = new TypeRegistry([pr]);
+  assert.equal(reg.fieldDescription("a.md", { type: "PR" }, "repo"), "the repository");
+  assert.equal(reg.fieldDescription("a.md", { type: "PR" }, "title"), undefined);
+  assert.equal(reg.fieldDescription("a.md", { type: "Other" }, "repo"), undefined);
+  assert.equal(reg.displayName("PR-1.md", { type: "PR", title: "Fix login" }), "Fix login");
+  assert.equal(reg.displayName("PR-1.md", { type: "PR", title: "" }), undefined);
+  assert.equal(reg.displayName("PR-1.md", { type: "PR" }), undefined);
+});

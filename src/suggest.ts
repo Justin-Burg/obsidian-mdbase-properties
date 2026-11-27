@@ -1,5 +1,5 @@
 import { AbstractInputSuggest, type App, prepareFuzzySearch, type TFile } from "obsidian";
-import { parseWikilink } from "./links.ts";
+import { matchRank, parseWikilink } from "./links.ts";
 
 type Pick = (text: string, evt: MouseEvent | KeyboardEvent) => void;
 
@@ -53,6 +53,8 @@ export class NoteSuggest extends AbstractInputSuggest<TFile> {
     private readonly sourcePath: string,
     private readonly current: () => string,
     private readonly pick: Pick,
+    /** The readable name of a note (its type's name field), when it has one. */
+    private readonly label: (file: TFile) => string | undefined = () => undefined,
   ) {
     super(obsidian, inputEl);
     this.limit = 100;
@@ -75,25 +77,38 @@ export class NoteSuggest extends AbstractInputSuggest<TFile> {
     const strip = (s: string) => s.trim().replace(/^\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim();
     const q = strip(query);
     if (q === "" || q.toLowerCase() === strip(this.current()).toLowerCase()) {
-      return files.sort((a, b) => a.basename.localeCompare(b.basename));
+      return files.sort((a, b) => (this.label(a) ?? a.basename).localeCompare(this.label(b) ?? b.basename));
     }
     const search = prepareFuzzySearch(q);
     // Folder names only count when the query names a folder; otherwise a short query
     // fuzzy-matches the shared folder of every candidate.
     const byPath = q.includes("/");
     return files
-      .map((file) => ({ file, match: search(byPath ? file.path : file.basename) }))
-      .filter((r) => r.match !== null)
-      .sort((a, b) => b.match!.score - a.match!.score)
+      .map((file) => {
+        const label = this.label(file);
+        // A note is found by its file name or by its readable name, whichever fits better.
+        const scores = (byPath ? [file.path] : [file.basename, label])
+          .map((text) => (text ? search(text)?.score : undefined))
+          .filter((s): s is number => s !== undefined);
+        return { file, score: scores.length > 0 ? Math.max(...scores) : null, rank: matchRank(q, [file.basename, label]) };
+      })
+      .filter((r) => r.score !== null)
+      // Exact and prefix matches first: the fuzzy score alone can put "Stefanie" above "Stefan".
+      .sort((a, b) => a.rank - b.rank || b.score! - a.score! || a.file.basename.localeCompare(b.file.basename))
       .map((r) => r.file);
   }
 
   renderSuggestion(file: TFile, el: HTMLElement): void {
     el.addClass("mod-complex");
     const content = el.createDiv({ cls: "suggestion-content" });
-    content.createDiv({ cls: "suggestion-title", text: file.basename });
+    const label = this.label(file);
+    const named = label !== undefined && label !== file.basename;
+    content.createDiv({ cls: "suggestion-title", text: named ? label : file.basename });
     const folder = file.parent?.path;
-    if (folder && folder !== "/") content.createDiv({ cls: "suggestion-note", text: folder });
+    const where = folder && folder !== "/" ? folder : "";
+    // The link that gets inserted uses the file name, so it stays visible next to the readable name.
+    const note = named ? [file.basename, where].filter(Boolean).join(" · ") : where;
+    if (note) content.createDiv({ cls: "suggestion-note", text: note });
   }
 
   selectSuggestion(file: TFile, evt: MouseEvent | KeyboardEvent): void {

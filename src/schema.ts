@@ -149,6 +149,25 @@ export function describeNumeric(n: NumericSpec): string {
   return parts.join(", ");
 }
 
+/** One line that says what a field accepts, e.g. "One of: open, done". Undefined when nothing can be said. */
+export function describeSpec(spec: FieldSpec): string | undefined {
+  if (spec.items) {
+    const each = describeSpec(spec.items);
+    return each ? `Each item: ${each.charAt(0).toLowerCase()}${each.slice(1)}` : undefined;
+  }
+  if (spec.enumValues) return `One of: ${spec.enumValues.map(String).join(", ")}`;
+  if (spec.link) return `Link to a ${spec.link.targetTypes.join(" or ")} note`;
+  if (spec.numeric) return describeNumeric(spec.numeric) ? `Number: ${describeNumeric(spec.numeric)}` : undefined;
+  if (spec.text) {
+    const parts: string[] = [];
+    if (spec.text.minLength !== undefined) parts.push(`at least ${spec.text.minLength} characters`);
+    if (spec.text.maxLength !== undefined) parts.push(`at most ${spec.text.maxLength} characters`);
+    if (spec.text.pattern !== undefined) parts.push(`matches ${spec.text.pattern}`);
+    return parts.length > 0 ? `Text: ${parts.join(", ")}` : undefined;
+  }
+  return undefined;
+}
+
 function checkNumeric(n: NumericSpec, value: unknown): string | null {
   const v = typeof value === "number" ? value : Number(String(value).trim());
   if (!Number.isFinite(v)) return "Must be a number";

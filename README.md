@@ -9,6 +9,8 @@ For a note whose type constrains a property:
 - A link field with `target_type` in `collection.links` suggests only the notes of that type. A bare note name of that type is turned into a link. A link to a note of another type is refused, and so is a link to a missing note when the rule has `validate_exists: true`.
 - A list (`items` with an enum, or a `field[]` link rule) gets the same suggestions and checks per item.
 - `maxLength`, `minLength` above 1 and `pattern` on a text field are checked on save.
+- A note whose type names a display field (`collection.display.name_field`) is shown and found by that name in the link suggestions, next to its file name. The inserted link is unchanged (`[[PR-2249]]`); a list item shows the name as tooltip. Exact and prefix matches are listed first.
+- The property name carries a tooltip with the field's `description` from the schema and a line on what the field accepts. This is the one thing added to every property type, Date and Checkbox included.
 
 A value that is already in a note and breaks a rule is left alone and outlined in red, with the reason as tooltip. Empty values always pass, so a property can be cleared.
 
@@ -29,7 +31,7 @@ A note's types are decided as the spec says: explicit type keys first, otherwise
 
 ## How it works, and what can break
 
-Obsidian has no public API for property inputs. The plugin wraps the `render` function of the `text`, `number` and `multitext` entries in `app.metadataTypeManager.registeredTypeWidgets` and builds its enum and link inputs from Obsidian's own component classes, which it takes from a throwaway render at startup. All of this is internal to Obsidian (checked against 1.15.1) and can change with an update. Each use is guarded: when something is not as expected, the plugin logs to the console and Obsidian's own input is shown.
+Obsidian has no public API for property inputs. The plugin wraps the `render` function of every entry (for the tooltip) and replaces the input of the `text`, `number` and `multitext` entries in `app.metadataTypeManager.registeredTypeWidgets` and there it builds its enum and link inputs from Obsidian's own component classes, which it takes from a throwaway render at startup. All of this is internal to Obsidian (checked against 1.15.1) and can change with an update. Each use is guarded: when something is not as expected, the plugin logs to the console and Obsidian's own input is shown.
 
 `src/schema.ts` (constraints and validation) and `src/types.ts` (type files and matching) have no Obsidian imports and are covered by `pnpm test`. `src/widgets.ts` and `src/suggest.ts` are the Obsidian side and are only verifiable in the app.
 

@@ -7,7 +7,7 @@
 // guarded: when something is not as expected, the original input is shown unchanged.
 
 import { type App, Keymap, Notice, type TFile } from "obsidian";
-import { coerce, describeNumeric, type FieldSpec, isEmptyValue, type LinkSpec, validate } from "./schema.ts";
+import { coerce, describeNumeric, describeSpec, type FieldSpec, isEmptyValue, type LinkSpec, validate } from "./schema.ts";
 import { parseWikilink } from "./links.ts";
 import { NoteSuggest, ValueSuggest } from "./suggest.ts";
 
@@ -28,6 +28,10 @@ export interface WidgetHost {
   specFor(sourcePath: string, key: string): FieldSpec | undefined;
   notesOfTypes(typeNames: string[]): TFile[];
   checkLink(link: LinkSpec, value: string, sourcePath: string): string | null;
+  /** The description of a property in the note's type. */
+  describe(sourcePath: string, key: string): string | undefined;
+  /** The readable name of a note (its type's name field), when it has one. */
+  displayName(file: TFile): string | undefined;
 }
 
 /** Obsidian's own component classes, taken from a throwaway render because they are not exported. */
@@ -39,6 +43,8 @@ interface Internals {
 
 const PATCHED = ["text", "number", "multitext"] as const;
 const INVALID_CLASS = "mdbase-properties-invalid";
+/** Marks a property name whose tooltip is ours, so it can be taken away again. */
+const TIP_ATTR = "data-mdbase-properties-tip";
 
 function toList(value: unknown): unknown[] {
   if (Array.isArray(value)) return value.filter((v) => v !== null && v !== undefined);
@@ -65,6 +71,26 @@ export class WidgetPatcher {
     }
     this.internals = this.probe(widgets);
     this.active = true;
+    // Every other input (date, checkbox, tags, ...) keeps Obsidian's behaviour and only gets the
+    // description of its field as a tooltip on the property name.
+    for (const [name, widget] of Object.entries(widgets)) {
+      if ((PATCHED as readonly string[]).includes(name) || typeof widget?.render !== "function") continue;
+      const original: Render = widget.render;
+      const patched: Render = (el, value, ctx) => {
+        if (this.active) {
+          try {
+            this.describeKey(el, undefined, ctx);
+          } catch (error) {
+            console.warn("mdbase Properties: could not set a property tooltip", error);
+          }
+        }
+        return original(el, value, ctx);
+      };
+      widget.render = patched;
+      this.restore.push(() => {
+        if (widget.render === patched) widget.render = original;
+      });
+    }
     for (const name of PATCHED) {
       const widget = widgets[name];
       if (!widget || typeof widget.render !== "function") continue;
@@ -154,6 +180,27 @@ export class WidgetPatcher {
     else if (el.hasAttribute("aria-label")) el.removeAttribute("aria-label");
   }
 
+  /**
+   * Puts the type's description of the field, and what it accepts, on the property name as a
+   * tooltip. `el` is the value element; the name is its sibling in the same row.
+   */
+  private describeKey(el: HTMLElement, spec: FieldSpec | undefined, ctx: WidgetContext): void {
+    const keyEl = el.parentElement?.querySelector<HTMLElement>(":scope > .metadata-property-key");
+    if (!keyEl) return;
+    const description = ctx?.sourcePath ? this.host.describe(ctx.sourcePath, ctx.key) : undefined;
+    const text = [description, spec ? describeSpec(spec) : undefined].filter(Boolean).join("\n\n");
+    if (text) {
+      keyEl.setAttribute("aria-label", text);
+      keyEl.setAttribute(TIP_ATTR, "");
+      keyEl.setAttribute("data-tooltip-position", "left");
+    } else if (keyEl.hasAttribute(TIP_ATTR)) {
+      // The row is reused, so a tooltip from another note's type must go.
+      keyEl.removeAttribute("aria-label");
+      keyEl.removeAttribute(TIP_ATTR);
+      keyEl.removeAttribute("data-tooltip-position");
+    }
+  }
+
   private check(spec: FieldSpec, value: unknown, sourcePath: string): string | null {
     return validate(spec, value, (link, v) => this.host.checkLink(link, v, sourcePath));
   }
@@ -163,6 +210,11 @@ export class WidgetPatcher {
     const spec = ctx?.sourcePath ? this.host.specFor(ctx.sourcePath, ctx.key) : undefined;
     // The value element is reused between renders, so a mark from an earlier type must go.
     if (el.hasClass(INVALID_CLASS)) this.mark(el, null);
+    try {
+      this.describeKey(el, spec, ctx);
+    } catch (error) {
+      console.warn("mdbase Properties: could not set a property tooltip", error);
+    }
     if (!spec) return original(el, value, ctx);
     this.mark(el, this.check(spec, value, ctx.sourcePath));
 
@@ -275,7 +327,8 @@ export class WidgetPatcher {
       new ValueSuggest(this.host.app, component.inputEl, spec.enumValues.map(String), current, pick);
     } else if (spec.link) {
       const link = spec.link;
-      new NoteSuggest(this.host.app, component.inputEl, () => this.host.notesOfTypes(link.targetTypes), ctx.sourcePath, current, pick);
+      const label = (file: TFile) => this.host.displayName(file);
+      new NoteSuggest(this.host.app, component.inputEl, () => this.host.notesOfTypes(link.targetTypes), ctx.sourcePath, current, pick, label);
       component.inputEl.setAttribute("placeholder", `Link to a ${typeLabel(link)} note`);
     }
     return component;
@@ -302,7 +355,15 @@ export class WidgetPatcher {
           const pick = (text: string) => add(text, true);
           const suggest = items.enumValues
             ? new ValueSuggest(host.app, inputEl, items.enumValues.map(String), () => "", pick)
-            : new NoteSuggest(host.app, inputEl, () => host.notesOfTypes(items.link!.targetTypes), ctx.sourcePath, () => "", pick);
+            : new NoteSuggest(
+                host.app,
+                inputEl,
+                () => host.notesOfTypes(items.link!.targetTypes),
+                ctx.sourcePath,
+                () => "",
+                pick,
+                (file) => host.displayName(file),
+              );
           suggest.exclude = () => new Set([...this.valueSet].map(String));
         };
 
@@ -363,7 +424,11 @@ export class WidgetPatcher {
     el.setText(link.alias || link.target);
     el.addClass("internal-link");
     el.dataset.href = link.target;
-    if (!app.metadataCache.getFirstLinkpathDest(link.target, ctx.sourcePath)) el.addClass("is-unresolved");
+    const target = app.metadataCache.getFirstLinkpathDest(link.target, ctx.sourcePath);
+    if (!target) el.addClass("is-unresolved");
+    // A pill shows the file name ("PR-2249"); the readable name says what it is.
+    const name = target ? this.host.displayName(target) : undefined;
+    if (name && name !== target!.basename && !link.alias) el.setAttribute("aria-label", name);
     el.addEventListener("click", (evt) => {
       evt.preventDefault();
       void app.workspace.openLinkText(link.target, ctx.sourcePath, Keymap.isModEvent(evt));
