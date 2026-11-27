@@ -12,6 +12,8 @@ export interface TypeDef {
   descriptions: Map<string, string>;
   /** `collection.display.name_field`: the field that holds a note's readable name. */
   nameField?: string;
+  /** Vault path of the type file, set by whoever read it. */
+  file?: string;
 }
 
 interface MatchRule {
@@ -213,6 +215,10 @@ export class TypeRegistry {
       }
       return (path: string) => path === clean || path.startsWith(`${clean}/`);
     });
+  }
+
+  names(): string[] {
+    return [...this.types.keys()].sort();
   }
 
   get size(): number {

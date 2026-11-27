@@ -1,5 +1,7 @@
 import { type App, debounce, getFrontMatterInfo, parseYaml, Plugin, PluginSettingTab, Setting, type TFile } from "obsidian";
-import type { FieldSpec, LinkSpec } from "./schema.ts";
+import { type FieldSpec, type LinkSpec, validate } from "./schema.ts";
+import { PropertyMenuPatcher, PropertyPicker, type RuleKind, type RulesHost, RulesModal } from "./rules.ts";
+import { frontmatterOf } from "./typefile.ts";
 import { parseTypeDef, type TypeDef, TypeRegistry } from "./types.ts";
 import { parseWikilink } from "./links.ts";
 import { type WidgetHost, WidgetPatcher } from "./widgets.ts";
@@ -12,11 +14,12 @@ interface Settings {
 const DEFAULT_SETTINGS: Settings = { blockInvalid: true };
 const CONFIG_FILE = "mdbase.yaml";
 
-export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost {
+export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost, RulesHost {
   settings: Settings = DEFAULT_SETTINGS;
   private registry = new TypeRegistry([]);
   private typesFolder = "_types";
   private patcher = new WidgetPatcher(this);
+  private menuPatcher = new PropertyMenuPatcher(this.app, (sourcePath, key) => new RulesModal(this, sourcePath, key).open());
   /** Notes per link target, built on first use and dropped whenever a note or a type changes. */
   private notesByType = new Map<string, TFile[]>();
 
@@ -29,8 +32,24 @@ export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost
       callback: () => void this.loadTypes(),
     });
 
+    this.addCommand({
+      id: "edit-rules",
+      name: "Edit rules of a property",
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const keys = file ? Object.keys(this.frontmatter(file.path) ?? {}).filter((k) => k !== "position") : [];
+        if (!file || keys.length === 0) return false;
+        if (!checking) new PropertyPicker(this.app, keys, (key) => new RulesModal(this, file.path, key).open()).open();
+        return true;
+      },
+    });
+
     await this.loadTypes();
     this.patcher.install();
+    // The menu can only be patched once a note with properties is open.
+    this.app.workspace.onLayoutReady(() => this.menuPatcher.install());
+    this.registerEvent(this.app.workspace.on("file-open", () => this.menuPatcher.install()));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.menuPatcher.install()));
     this.refreshOpenEditors();
 
     const reload = debounce(() => void this.loadTypes(), 500, true);
@@ -53,6 +72,7 @@ export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost
 
   onunload(): void {
     this.patcher.uninstall();
+    this.menuPatcher.uninstall();
     this.refreshOpenEditors();
   }
 
@@ -87,7 +107,10 @@ export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost
         const info = getFrontMatterInfo(content);
         if (!info.exists) continue;
         const type = parseTypeDef(parseYaml(info.frontmatter));
-        if (type) types.push(type);
+        if (type) {
+          type.file = path;
+          types.push(type);
+        }
       } catch (error) {
         console.warn(`mdbase Properties: could not read type file ${path}`, error);
       }
@@ -156,6 +179,63 @@ export default class MdbasePropertiesPlugin extends Plugin implements WidgetHost
 
   displayName(file: TFile): string | undefined {
     return this.registry.displayName(file.path, this.frontmatter(file.path));
+  }
+
+  // RulesHost
+
+  typesFor(sourcePath: string): Array<{ name: string; file: string }> {
+    return this.registry
+      .typesOf(sourcePath, this.frontmatter(sourcePath))
+      .filter((t): t is TypeDef & { file: string } => typeof t.file === "string")
+      .map((t) => ({ name: t.name, file: t.file }));
+  }
+
+  typeNames(): string[] {
+    return this.registry.names();
+  }
+
+  readTypeFile(file: string): Promise<string> {
+    return this.app.vault.adapter.read(file);
+  }
+
+  async writeTypeFile(file: string, expected: string, content: string): Promise<void> {
+    const adapter = this.app.vault.adapter;
+    // Sync or another editor may have changed the file while the form was open.
+    if ((await adapter.read(file)) !== expected) throw new Error("the type file changed in the meantime; open the form again");
+    const tfile = this.app.vault.getFileByPath(file);
+    if (tfile) await this.app.vault.modify(tfile, content);
+    else await adapter.write(file, content);
+    await this.loadTypes();
+  }
+
+  countBreaking(typeName: string, field: string, changedSource: string): { total: number; breaking: number } {
+    const notes = this.notesOfTypes([typeName]);
+    const spec = parseTypeDef(frontmatterOf(changedSource))?.fields.get(field);
+    if (!spec) return { total: notes.length, breaking: 0 };
+    const breaking = notes.filter((file) => {
+      const value = this.frontmatter(file.path)?.[field];
+      return validate(spec, value, (link, v) => this.checkLink(link, v, file.path)) !== null;
+    }).length;
+    return { total: notes.length, breaking };
+  }
+
+  propertyKind(key: string, sourcePath: string): RuleKind | undefined {
+    const value = this.frontmatter(sourcePath)?.[key];
+    let widget: unknown;
+    try {
+      // Internal: the input Obsidian shows for this property, from its assigned type or its value.
+      const info = (this.app as any).metadataTypeManager?.getTypeInfo?.(key, value);
+      widget = info?.expected?.type ?? info?.inferred?.type;
+    } catch {
+      widget = undefined;
+    }
+    if (typeof widget !== "string") {
+      widget = Array.isArray(value) ? "multitext" : typeof value === "number" ? "number" : typeof value === "boolean" ? "checkbox" : "text";
+    }
+    if (widget === "number") return "number";
+    if (widget === "text") return "text";
+    if (widget === "multitext") return "list";
+    return undefined;
   }
 
   checkLink(link: LinkSpec, value: string, sourcePath: string): string | null {

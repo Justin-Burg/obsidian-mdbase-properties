@@ -3,3 +3,12 @@
   box-shadow: inset 0 0 0 1px var(--text-error);
   border-radius: var(--radius-s);
 }
+
+/* The line in the rule editor that says how many notes a rule would mark. */
+.mdbase-properties-impact {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.mdbase-properties-impact.mod-warning {
+  color: var(--text-warning);
+}
