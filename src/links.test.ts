@@ -12,10 +12,10 @@ test("wikilinks", () => {
 
 test("matchRank puts exact before prefix before substring", async () => {
   const { matchRank } = await import("./links.ts");
-  assert.equal(matchRank("stefan", ["Stefan"]), 0);
-  assert.equal(matchRank("ste", ["Stefan"]), 1);
+  assert.equal(matchRank("anna", ["Anna"]), 0);
+  assert.equal(matchRank("an", ["Anna"]), 1);
   assert.equal(matchRank("login", ["PR-12", "Fix login"]), 2);
   assert.equal(matchRank("fix", ["PR-12", "Fix login"]), 1);
-  assert.equal(matchRank("sfn", ["Stefan", undefined]), 3);
-  assert.equal(matchRank("", ["Stefan"]), 3);
+  assert.equal(matchRank("sfn", ["Anna", undefined]), 3);
+  assert.equal(matchRank("", ["Anna"]), 3);
 });

@@ -16,6 +16,12 @@ A value that is already in a note and breaks a rule is left alone and outlined i
 
 The setting "Refuse values the type does not allow" switches from refusing to saving with a notice.
 
+## Install
+
+With [BRAT](https://github.com/TfTHacker/obsidian42-brat): "Add beta plugin" and enter this repository's URL. BRAT installs the latest release and keeps it updated, on desktop and mobile.
+
+By hand: copy `main.js`, `manifest.json` and `styles.css` from a release into `<vault>/.obsidian/plugins/mdbase-properties/` and enable the plugin.
+
 ## What it reads
 
 `mdbase.yaml` in the vault root (`settings.types_folder`, `settings.explicit_type_keys`, `settings.exclude`) and every type file in the types folder, in the mdbase v0.3 format (`kind: mdbase.type`). Both are read again when they change. The mdbase plugin does not have to be installed.
@@ -45,3 +51,5 @@ pnpm install-vault   # copy main.js, manifest.json, styles.css into ../notes (or
 ```
 
 After `install-vault`, disable and enable the plugin in Obsidian to load the new build.
+
+To release: set the version in `manifest.json` and `package.json`, commit, then push a tag with exactly that version (`0.2.0`, no `v`). The workflow in `.github/workflows/release.yml` runs the tests, builds and publishes the release.

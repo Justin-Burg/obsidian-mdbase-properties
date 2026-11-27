@@ -93,7 +93,7 @@ export class NoteSuggest extends AbstractInputSuggest<TFile> {
         return { file, score: scores.length > 0 ? Math.max(...scores) : null, rank: matchRank(q, [file.basename, label]) };
       })
       .filter((r) => r.score !== null)
-      // Exact and prefix matches first: the fuzzy score alone can put "Stefanie" above "Stefan".
+      // Exact and prefix matches first: the fuzzy score alone can put "Annabel" above "Anna".
       .sort((a, b) => a.rank - b.rank || b.score! - a.score! || a.file.basename.localeCompare(b.file.basename))
       .map((r) => r.file);
   }
